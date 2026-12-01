@@ -1,3 +1,6 @@
+// src/components/AppLayout.tsx
+// Main layout wrapper handling auth state, push notifications, header/footer, and routes.
+
 import React, { useEffect, useState } from "react";
 import { useNavigate, Routes, Route } from "react-router-dom";
 import { Hero } from "./Hero";
@@ -8,13 +11,14 @@ import { Stats } from "./Stats";
 import { Testimonials } from "./Testimonials";
 import { AboutSection } from "./AboutSection";
 import { RoleBasedAuth } from "./RoleBasedAuth";
+import { RoleSelector } from "./RoleSelector";
 import { ExecutiveDashboard } from "./executive/ExecutiveDashboard";
 import { RefereeDashboard } from "./referee/RefereeDashboard";
 import { CoachDashboard } from "./coach/CoachDashboard";
-import { onAuthStateChanged } from "firebase/auth";
+import { TeamManagerDashboard } from "./team_admin/TeamManagerDashboard";
+import { onAuthStateChanged, signOut, getRedirectResult } from "firebase/auth";
 import { auth, db, requestPushPermissionAndSaveToken } from "../lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
-import { getRedirectResult } from "firebase/auth";
 
 const AppLayout: React.FC = () => {
   const [userRole, setUserRole] = useState<string | null>(null);
@@ -22,66 +26,52 @@ const AppLayout: React.FC = () => {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const navigate = useNavigate();
 
-
   /* ------------------------------------------------
-     Authentication + Push Notifications
-  ------------------------------------------------ */
-
+     AUTH STATE + PUSH NOTIFICATION SETUP
+     ------------------------------------------------ */
   useEffect(() => {
-
     const unsub = onAuthStateChanged(auth, async (user) => {
-
       if (user) {
-
         try {
-
-          // 🔹 Get user profile
+          // Fetch user profile from Firestore /users/{uid}
           const userRef = doc(db, "users", user.uid);
           const snap = await getDoc(userRef);
 
           if (snap.exists()) {
-
             const data = snap.data();
+            const normalizedRole = data.role
+              ?.trim()
+              .toLowerCase()
+              .replace(/\s+/g, "_");
 
-            setUserRole(data.role);
-            setIsApproved(data.approved);
+            setUserRole(normalizedRole || null);
+            setIsApproved(Boolean(data.approved));
 
-            // 🔔 Request push notifications AFTER login
+            // Request push notifications after sign-in
             await requestPushPermissionAndSaveToken(user.uid);
-
-            // Redirect approved users
-            if (data.approved) {
-              navigate(`/dashboard/${data.role}`);
-            }
-
           }
-
         } catch (err) {
           console.error("Auth check failed:", err);
         }
-
       } else {
-
         setUserRole(null);
         setIsApproved(false);
-
       }
 
       setCheckingAuth(false);
-
     });
 
     return () => unsub();
+  }, []);
 
-  }, [navigate]);
-
-  // 🔹 Handle redirect result
+  /* ------------------------------------------------
+     HANDLE OAUTH REDIRECT RESULT (IF USED)
+     ------------------------------------------------ */
   useEffect(() => {
     getRedirectResult(auth)
       .then((result) => {
         if (result) {
-          // User is signed in!
-          console.log("User:", result.user);
+          console.log("Redirect signed-in user:", result.user.uid);
         }
       })
       .catch((error) => {
@@ -89,14 +79,18 @@ const AppLayout: React.FC = () => {
       });
   }, []);
 
-  // 🔹 Handle Logout
-  const handleLogout = () => {
-    auth.signOut();
+  /* ------------------------------------------------
+     SIGN OUT & RESET STATE
+     ------------------------------------------------ */
+  const handleLogout = async () => {
+    await signOut(auth);
     setUserRole(null);
     setIsApproved(false);
+    sessionStorage.removeItem("pendingRole");
     navigate("/");
   };
 
+  // Show loading indicator while checking initial Firebase session
   if (checkingAuth) {
     return (
       <div className="flex items-center justify-center h-screen text-gray-600">
@@ -107,16 +101,20 @@ const AppLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
-      <Header role={userRole as any} onLogout={handleLogout} />
+      {/* Top navigation header with current role and sign-out action */}
+      <Header
+        role={(isApproved ? userRole : null) as any}
+        onLogout={handleLogout}
+      />
 
       <main className="flex-1 w-full">
         <Routes>
-          {/* Landing Page */}
+          {/* Public landing page: "Access Dashboard" opens RoleSelector */}
           <Route
             path="/"
             element={
               <>
-                <Hero onGetStarted={() => navigate("/auth")} />
+                <Hero onGetStarted={() => navigate("/select-role")} />
                 <Stats />
                 <AboutSection />
                 <Features />
@@ -125,12 +123,19 @@ const AppLayout: React.FC = () => {
             }
           />
 
-          {/* Auth Flow (Role select + Google Sign-in + Registration) */}
+          {/* Role selection & role-based login/registration routes */}
+          <Route path="/select-role" element={<RoleSelector />} />
+          <Route path="/register" element={<RoleBasedAuth />} />
+          <Route path="/login" element={<RoleBasedAuth />} />
           <Route path="/auth" element={<RoleBasedAuth />} />
 
-          {/* Dashboards for each role */}
+          {/* Role-specific dashboards */}
           <Route path="/dashboard/executive" element={<ExecutiveDashboard />} />
           <Route path="/dashboard/referee" element={<RefereeDashboard />} />
+          <Route
+            path="/dashboard/team_manager"
+            element={<TeamManagerDashboard />}
+          />
           <Route path="/dashboard/coach" element={<CoachDashboard />} />
         </Routes>
       </main>

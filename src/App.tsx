@@ -1,3 +1,6 @@
+// src/App.tsx
+// Root application component configuring providers, Firebase auth state, route guards, and routes.
+
 import React, { useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -8,53 +11,77 @@ import { ThemeProvider } from "@/components/theme-provider";
 import Index from "./pages/Index";
 import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
-import { RoleBasedAuth } from "./components/RoleBasedAuth"; // ✅ Add this import
+import { RoleBasedAuth } from "./components/RoleBasedAuth";
 
-// 🔹 Dashboards
+// Role-specific dashboards
 import { ExecutiveDashboard } from "./components/executive/ExecutiveDashboard";
 import { RefereeDashboard } from "./components/referee/RefereeDashboard";
 import { CoachDashboard } from "./components/coach/CoachDashboard";
+import { TeamManagerDashboard } from "./components/team_admin/TeamManagerDashboard";
 
-// 🔹 Firebase
+// Firebase and role selector
 import { auth, db } from "./lib/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import PrivacyPolicy from "./pages/privacy-policy";
 import DataDeletion from "./pages/Deletion";
-import { TeamManagerDashboard } from "./components/team_admin/TeamManagerDashboard";
+import { RoleSelector } from "./components/RoleSelector";
 
-// 🔹 Query Client
+// Shared React Query client instance
 const queryClient = new QueryClient();
 
 const App = () => {
+  // Stores Firestore user profile (or Firebase Auth user if no /users doc exists yet)
   const [user, setUser] = useState<any>(null);
+  // Normalized role string from Firestore ("executive", "referee", "team_manager", "coach", or "guest")
   const [role, setRole] = useState<string | null>(null);
+  // Prevents premature route redirects before the initial auth check completes
   const [loading, setLoading] = useState(true);
 
-  // 🔄 Auth + role listener
+  /* ------------------------------------------------
+     LISTEN TO FIREBASE AUTH & LOAD FIRESTORE ROLE
+     ------------------------------------------------ */
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
-        const userRef = doc(db, "users", currentUser.uid);
-        const snap = await getDoc(userRef);
-        if (snap.exists()) {
-          const userData = snap.data();
-          setUser(userData);
-          setRole(userData.role);
-        } else {
+        try {
+          const userRef = doc(db, "users", currentUser.uid);
+          const snap = await getDoc(userRef);
+
+          if (snap.exists()) {
+            const userData = snap.data();
+            const normalizedRole = userData.role
+              ?.trim()
+              .toLowerCase()
+              .replace(/\s+/g, "_");
+
+            setUser(userData);
+            setRole(normalizedRole || null);
+          } else {
+            // Signed in with Firebase Auth, but no Firestore /users profile yet
+            setUser(currentUser);
+            setRole("guest");
+          }
+        } catch (err) {
+          console.error("Failed to load user profile:", err);
           setUser(currentUser);
-          setRole("guest");
+          setRole(null);
         }
       } else {
+        // Signed out
         setUser(null);
         setRole(null);
       }
+
       setLoading(false);
     });
+
     return () => unsubscribe();
   }, []);
 
-  // ⏳ Loading screen
+  /* ------------------------------------------------
+     INITIAL AUTH LOADING SCREEN
+     ------------------------------------------------ */
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center text-gray-700 font-medium">
@@ -63,7 +90,9 @@ const App = () => {
     );
   }
 
-  // 🔐 Role-based route protection
+  /* ------------------------------------------------
+     ROLE & APPROVAL ROUTE GUARD
+     ------------------------------------------------ */
   const ProtectedRoute = ({
     children,
     allowedRole,
@@ -71,8 +100,14 @@ const App = () => {
     children: React.ReactNode;
     allowedRole: string;
   }) => {
-    if (!user) return <Navigate to="/auth" replace />;
-    if (role !== allowedRole) return <Navigate to="/" replace />;
+    // Send unauthenticated visitors to the role selector
+    if (!user) return <Navigate to="/select-role" replace />;
+
+    // Block users whose role does not match or whose account is not approved
+    if (role !== allowedRole || user?.approved !== true) {
+      return <Navigate to="/login" replace />;
+    }
+
     return (
       <div className="min-h-screen bg-gray-50 p-6">
         <div className="mb-4">
@@ -99,20 +134,22 @@ const App = () => {
           <Sonner />
           <BrowserRouter>
             <Routes>
-              {/* 🏠 Public landing page */}
+              {/* Public landing page */}
               <Route path="/" element={<Index />} />
 
-              {/* 🔐 Authentication (old version, optional) */}
+              {/* Legacy auth route (kept for backwards compatibility) */}
               <Route path="/auth" element={<Auth />} />
 
+              {/* Legal and data pages */}
               <Route path="/privacy-policy" element={<PrivacyPolicy />} />
               <Route path="/data-deletion" element={<DataDeletion />} />
 
-              {/* 🧾 New Role-based Registration & Login */}
+              {/* Role selector and role-based login / registration */}
+              <Route path="/select-role" element={<RoleSelector />} />
               <Route path="/register" element={<RoleBasedAuth />} />
               <Route path="/login" element={<RoleBasedAuth />} />
 
-              {/* 🧭 Role-based Dashboards */}
+              {/* Protected role-based dashboards */}
               <Route
                 path="/dashboard/executive"
                 element={
@@ -129,8 +166,7 @@ const App = () => {
                   </ProtectedRoute>
                 }
               />
-
-                <Route
+              <Route
                 path="/dashboard/team_manager"
                 element={
                   <ProtectedRoute allowedRole="team_manager">
@@ -147,7 +183,7 @@ const App = () => {
                 }
               />
 
-              {/* ❌ 404 Page */}
+              {/* Fallback 404 route */}
               <Route path="*" element={<NotFound />} />
             </Routes>
           </BrowserRouter>

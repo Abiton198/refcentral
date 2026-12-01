@@ -1,11 +1,15 @@
 import React from 'react';
 import { Button } from './ui/Button';
+import { useNavigate } from 'react-router-dom';
 
 interface HeroProps {
   onGetStarted: () => void;
 }
 
-export const Hero: React.FC<HeroProps> = ({ onGetStarted }) => {
+export const Hero: React.FC<HeroProps> = () => {
+  const navigate = useNavigate()
+
+
   return (
     <div className="relative h-[500px] flex items-center justify-center overflow-hidden">
       <div
@@ -35,7 +39,11 @@ export const Hero: React.FC<HeroProps> = ({ onGetStarted }) => {
           Authority. Integrity. Innovation.
         </p>
 
-        <Button onClick={onGetStarted} size="lg" variant="secondary">
+        <Button
+          onClick={() => navigate("/select-role")}
+          size="lg"
+          variant="secondary"
+        >
           Access Dashboard
         </Button>
       </div>
